@@ -211,6 +211,7 @@ class Dataset:
 
         import sqlite3
         import os
+        from pathlib import Path
         from src import constants
 
         try:
@@ -246,7 +247,10 @@ class Dataset:
                         db_file = os.path.join(db_folder, db_filename)
                         conn = None
                         try:
-                            conn = sqlite3.connect(db_file, timeout=5.0)
+                            db_uri = (
+                                Path(os.path.abspath(db_file)).as_uri() + "?mode=ro"
+                            )
+                            conn = sqlite3.connect(db_uri, uri=True, timeout=5.0)
                             cursor = conn.cursor()
 
                             cursor.execute(

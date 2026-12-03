@@ -697,9 +697,8 @@ class SuggestDeckPanel(ttk.Frame):
         self._update_tables()
 
         stats = data.get("stats")
-        opt_note = data.get("optimization_note")
         if stats:
-            self._show_sim_results(stats, opt_note)
+            self._show_sim_results(stats)
         else:
             self._show_sim_error("Simulation data missing.")
 

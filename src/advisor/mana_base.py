@@ -3,7 +3,6 @@ src/advisor/mana_base.py
 Frank Karsten mathematically-optimized mana base generation and source analysis.
 """
 
-import itertools
 import re
 from src import constants
 from src.mana_cost import assign_mana_colors, mana_color_demand, off_color_requirements
@@ -357,86 +356,3 @@ def select_useful_lands(pool, target_colors, metrics=None):
             useful_lands.remove(c)
 
     return useful_lands
-
-
-def brute_force_mana_base(spells, non_basic_lands, colors, forced_count=17):
-    """
-    Finds the absolute optimal mana base by simulating dozens of permutations
-    around the mathematical baseline.
-    """
-    if forced_count <= 0:
-        return []
-
-    # 1. Get the heuristic baseline
-    baseline_basics = calculate_dynamic_mana_base(
-        spells, non_basic_lands, colors, forced_count
-    )
-
-    base_counts = {c: 0 for c in colors}
-    for b in baseline_basics:
-        col = b["colors"][0]
-        if col in base_counts:
-            base_counts[col] += 1
-
-    # Only test permutations for colors we actually want to cast
-    active_colors = [c for c in colors if base_counts.get(c, 0) > 0]
-    if not active_colors:
-        return baseline_basics
-
-    # 2. Generate Neighborhood Permutations (+/- 2 lands, capped at +/- 1 for 4+ colors)
-    tolerance = 1 if len(active_colors) >= 4 else 2
-    ranges = []
-
-    for c in active_colors:
-        base = base_counts[c]
-        min_val = max(0, base - tolerance)
-        max_val = base + tolerance
-        ranges.append(range(min_val, max_val + 1))
-
-    valid_permutations = []
-    for combo in itertools.product(*ranges):
-        if sum(combo) == forced_count:
-            valid_permutations.append(dict(zip(active_colors, combo)))
-
-    if not valid_permutations:
-        return baseline_basics
-
-    # 3. Simulate all valid permutations
-    from src.advisor.simulator import (
-        simulate_deck,
-        parse_base_deck_to_arrays,
-        simulate_permutation,
-    )  # Local import to prevent loops
-
-    best_score = -9999
-    best_perm = valid_permutations[0]
-    base_deck = spells + non_basic_lands
-    base_arrays = parse_base_deck_to_arrays(base_deck)
-
-    for perm in valid_permutations:
-        stats = simulate_permutation(base_arrays, perm, iterations=2000)
-        if not stats:
-            continue
-
-        # Fitness Function: Maximize playing on curve, TRIPLE penalty for color screw
-        score = (
-            stats["cast_t2"]
-            + stats["cast_t3"]
-            + stats["cast_t4"]
-            + (stats["curve_out"] * 2.0)
-            - (stats["mulligans"] * 1.5)
-            - (stats["screw_t3"] * 1.5)
-            - (stats["color_screw_t3"] * 3.0)
-        )
-
-        if score > best_score:
-            best_score = score
-            best_perm = perm
-
-    # 4. Return the absolute best one
-    final_lands = []
-    for c, count in best_perm.items():
-        if count > 0:
-            final_lands.extend(create_basic_lands(c, count))
-
-    return final_lands

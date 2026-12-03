@@ -488,7 +488,7 @@ class TopBarControls(ttk.Frame):
             self.on_group_change()
 
     def on_group_change(self):
-        if not self.app._initialized:
+        if not self.app._initialized or getattr(self, "_in_group_change", False):
             return
         evt = self.app.vars["selected_event"].get()
         grp = self.app.vars["selected_group"].get()
@@ -499,30 +499,42 @@ class TopBarControls(ttk.Frame):
         ):
             path = self.app.current_set_data_map[evt][grp]
             current_loaded = self.app.configuration.card_data.latest_dataset
+            dataset_missing = (
+                getattr(
+                    getattr(self.app.orchestrator.scanner, "set_data", None),
+                    "_dataset",
+                    None,
+                )
+                is None
+            )
 
-            if os.path.basename(path) != current_loaded:
-                if hasattr(self.app, "loading_overlay"):
-                    self.app.loading_overlay.show(f"Evaluating {evt} ({grp})")
-                    self.app.loading_overlay.update_status("Processing dataset...")
-                self.app.root.update_idletasks()
-
-                self.app.vars["status_text"].set("Loading Dataset...")
+            if os.path.basename(path) != current_loaded or dataset_missing:
+                self._in_group_change = True
                 try:
-                    self.app.orchestrator.scanner.retrieve_set_data(path)
-                    self.app.configuration.card_data.latest_dataset = os.path.basename(
-                        path
-                    )
-                    write_configuration(self.app.configuration)
-                    from src.card_logic import clear_deck_cache
-
-                    clear_deck_cache()
-                except Exception as e:
-                    logger.error(f"Dataset load error: {e}")
-                finally:
                     if hasattr(self.app, "loading_overlay"):
-                        self.app.loading_overlay.hide()
+                        self.app.loading_overlay.show(f"Evaluating {evt} ({grp})")
+                        self.app.loading_overlay.update_status("Processing dataset...")
+                    self.app.root.update_idletasks()
 
-                self.app.vars["status_text"].set("Ready")
-                self.update_data_sources()
-                self.update_deck_filter_options()
-                self.app.orchestrator.request_math_update()
+                    self.app.vars["status_text"].set("Loading Dataset...")
+                    try:
+                        self.app.orchestrator.scanner.retrieve_set_data(path)
+                        self.app.configuration.card_data.latest_dataset = os.path.basename(
+                            path
+                        )
+                        write_configuration(self.app.configuration)
+                        from src.card_logic import clear_deck_cache
+
+                        clear_deck_cache()
+                    except Exception as e:
+                        logger.error(f"Dataset load error: {e}")
+                    finally:
+                        if hasattr(self.app, "loading_overlay"):
+                            self.app.loading_overlay.hide()
+
+                    self.app.vars["status_text"].set("Ready")
+                    self.update_data_sources()
+                    self.update_deck_filter_options()
+                    self.app.orchestrator.request_math_update()
+                finally:
+                    self._in_group_change = False

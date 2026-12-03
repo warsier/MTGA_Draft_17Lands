@@ -9,11 +9,14 @@ import os
 import json
 import re
 import logging
+import sqlite3
 import threading
 import time
 import tempfile
+from collections import Counter
 from enum import Enum
 from datetime import datetime
+from pathlib import Path
 
 import src.constants as constants
 from src.logger import create_logger
@@ -237,6 +240,7 @@ class ArenaScanner:
 
     def _save_state(self):
         """Persists the memory state to disk to survive application crashes."""
+        temp_name = None
         try:
             state = {
                 "draft_type": self.draft_type,
@@ -260,12 +264,28 @@ class ArenaScanner:
             }
             dir_name = os.path.dirname(self.state_file) or "."
             os.makedirs(dir_name, exist_ok=True)
-            with tempfile.NamedTemporaryFile("w", dir=dir_name, delete=False, encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(
+                "w", dir=dir_name, delete=False, encoding="utf-8"
+            ) as f:
                 json.dump(state, f)
                 temp_name = f.name
-            os.replace(temp_name, self.state_file)
+            for attempt in range(3):
+                try:
+                    os.replace(temp_name, self.state_file)
+                    temp_name = None
+                    break
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
         except Exception as e:
             logger.error(f"Failed to save draft state: {e}")
+        finally:
+            if temp_name and os.path.exists(temp_name):
+                try:
+                    os.remove(temp_name)
+                except OSError:
+                    pass
 
     def clear_draft(self, full_clear):
         with self.lock:
@@ -306,6 +326,26 @@ class ArenaScanner:
             if not full_clear:
                 self._save_state()
 
+    @staticmethod
+    def _extract_course_event(event_data):
+        """Extract active draft (InternalEventName, CardPool) from a courses or course payload."""
+        if isinstance(event_data, dict) and isinstance(event_data.get("Courses"), list):
+            courses = [c for c in reversed(event_data["Courses"]) if isinstance(c, dict)]
+            for course in courses:
+                if not course.get("InternalEventName"):
+                    continue
+                mod = str(course.get("CurrentModule", "")).lower()
+                if "playerdraft" in mod or "humandraft" in mod:
+                    return course.get("InternalEventName"), course.get("CardPool")
+            for course in courses:
+                if not course.get("InternalEventName"):
+                    continue
+                mod = str(course.get("CurrentModule", "")).lower()
+                if "draft" in mod:
+                    return course.get("InternalEventName"), course.get("CardPool")
+            return None, None
+        return json_find("InternalEventName", event_data), json_find("CardPool", event_data)
+
     def draft_start_search(self):
         """Search for the string that represents the start of a draft"""
 
@@ -313,10 +353,15 @@ class ArenaScanner:
             try:
                 arena_file_size = os.path.getsize(self.arena_file)
                 if self.file_size > arena_file_size:
-                    self.clear_draft(True)
+                    prev_size = self.file_size
+                    self.search_offset = 0
+                    self.draft_start_offset = 0
+                    self.pick_offset = 0
+                    self.pack_offset = 0
+                    self.pool_offset = 0
                     logger.info(
-                        "New Arena Log Detected (%d), (%d)",
-                        self.file_size,
+                        "New Arena Log Detected (%d -> %d); resetting log offsets",
+                        prev_size,
                         arena_file_size,
                     )
                 self.file_size = arena_file_size
@@ -370,8 +415,8 @@ class ArenaScanner:
                             json_start = line.find("{")
                             if json_start != -1:
                                 event_data = process_json(line[json_start:])
-                                internal_name = json_find(
-                                    "InternalEventName", event_data
+                                internal_name, card_pool = self._extract_course_event(
+                                    event_data
                                 )
                                 if internal_name:
                                     dummy_payload = {"EventName": internal_name}
@@ -381,7 +426,6 @@ class ArenaScanner:
                                         event_type = et
                                         draft_id = did
                                         event_line = line
-                                        card_pool = json_find("CardPool", event_data)
                                         with self.lock:
                                             self.search_offset = offset
                                             if last_timestamp:
@@ -862,6 +906,90 @@ class ArenaScanner:
 
         return update
 
+    def _infer_set_from_active_cards(self):
+        """Infer set code from active pack/taken card IDs during log-only recovery."""
+        candidate_ids = []
+        with self.lock:
+            if self.current_pick > 0 and self.pack_cards:
+                pack_index = (self.current_pick - 1) % self.expected_players
+                if pack_index < len(self.pack_cards):
+                    candidate_ids.extend(str(c) for c in self.pack_cards[pack_index])
+            if self.taken_cards:
+                candidate_ids.extend(str(c) for c in self.taken_cards)
+
+        if not candidate_ids:
+            return None
+
+        fallback = getattr(self.set_data, "_fallback_ratings", None) or {}
+        set_counts = Counter()
+        for aid in candidate_ids:
+            card = fallback.get(aid)
+            if isinstance(card, dict):
+                set_code = str(card.get("set") or "").strip().upper()
+                if set_code:
+                    set_counts[set_code] += 1
+        if set_counts:
+            return set_counts.most_common(1)[0][0]
+
+        db_path = getattr(self.set_data, "db_path", None)
+        if not db_path:
+            return None
+        db_folder = os.path.join(db_path, constants.LOCAL_DOWNLOADS_DATA)
+        if not os.path.exists(db_folder):
+            return None
+        db_files = [
+            f
+            for f in os.listdir(db_folder)
+            if f.startswith(constants.LOCAL_DATA_FILE_PREFIX_DATABASE)
+        ]
+        if not db_files:
+            return None
+        db_files.sort(
+            key=lambda x: os.path.getmtime(os.path.join(db_folder, x)),
+            reverse=True,
+        )
+
+        numeric_ids = []
+        for aid in dict.fromkeys(candidate_ids):
+            try:
+                numeric_ids.append(int(aid))
+            except (TypeError, ValueError):
+                continue
+        if not numeric_ids:
+            return None
+
+        placeholders = ",".join("?" for _ in numeric_ids)
+        query = (
+            f"SELECT ExpansionCode FROM {constants.LOCAL_DATABASE_TABLE_CARDS} "
+            f"WHERE {constants.LOCAL_CARDS_KEY_GROUP_ID} IN ({placeholders})"
+        )
+        for db_filename in db_files:
+            conn = None
+            try:
+                db_uri = (
+                    Path(os.path.abspath(os.path.join(db_folder, db_filename))).as_uri()
+                    + "?mode=ro"
+                )
+                conn = sqlite3.connect(db_uri, uri=True, timeout=5.0)
+                cursor = conn.cursor()
+                cursor.execute(query, numeric_ids)
+                for (exp_code,) in cursor.fetchall():
+                    if exp_code:
+                        code = str(exp_code).strip().upper()
+                        if code:
+                            set_counts[code] += 1
+                if set_counts:
+                    return set_counts.most_common(1)[0][0]
+            except Exception as e:
+                logger.debug(f"Set inference SQLite lookup failed ({db_filename}): {e}")
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        return None
+
     def __perform_search_logic(self):
         """Dispatches log scanning safely lock-free."""
         with self.lock:
@@ -880,6 +1008,8 @@ class ArenaScanner:
             if self._search_pack_notify() or self._search_pick_human():
                 self.draft_type = constants.LIMITED_TYPE_DRAFT_PREMIER_V2
                 self.number_of_players = 8
+                if not self.draft_label:
+                    self.draft_label = constants.LIMITED_TYPE_STRING_DRAFT_PREMIER
                 explicit_update = True
             else:
                 self.pack_offset = saved_pack_offset
@@ -887,15 +1017,26 @@ class ArenaScanner:
                 if self._search_pack_bot() or self._search_pick_bot():
                     self.draft_type = constants.LIMITED_TYPE_DRAFT_QUICK
                     self.number_of_players = 8
+                    if not self.draft_label:
+                        self.draft_label = constants.LIMITED_TYPE_STRING_DRAFT_QUICK
                     explicit_update = True
                 else:
                     self.pack_offset = saved_pack_offset
                     self.pick_offset = saved_pick_offset
                     if self._search_card_pool():
                         self.draft_type = constants.LIMITED_TYPE_SEALED
+                        if not self.draft_label:
+                            self.draft_label = constants.LIMITED_TYPE_STRING_SEALED
                         explicit_update = True
                     else:
                         self.pool_offset = saved_pool_offset
+
+            if explicit_update and not self.draft_sets:
+                inferred_set = self._infer_set_from_active_cards()
+                if inferred_set:
+                    with self.lock:
+                        self.draft_sets = [inferred_set]
+                        self._save_state()
 
         if self.draft_type == constants.LIMITED_TYPE_DRAFT_PREMIER_V1:
             explicit_update |= self._search_pick_v1()

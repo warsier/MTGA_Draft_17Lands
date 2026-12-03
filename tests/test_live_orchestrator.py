@@ -145,3 +145,24 @@ def test_resolution_refresh_runs_when_log_is_unchanged(orchestrator):
         orchestrator.run()
     orchestrator.scanner.draft_data_search.assert_not_called()
     assert orchestrator.update_queue.get_nowait() == "REFRESH"
+
+
+@patch("src.ui.orchestrator.os.path.getsize")
+@patch("src.ui.orchestrator.os.path.exists")
+@patch("builtins.open")
+def test_check_live_log_detects_mid_draft_reconnect_notify(
+    mock_open, mock_exists, mock_getsize, orchestrator
+):
+    """Mid-draft reconnect emits Draft.Notify / EventPlayerDraftMakePick without EventJoin."""
+    orchestrator._last_live_file_size = 500
+    mock_exists.return_value = True
+    mock_getsize.return_value = 900
+
+    mock_file = MagicMock()
+    mock_file.readline.side_effect = [
+        '[UnityCrossThreadLogger]Draft.Notify {"draftId":"bf2b40c6","SelfPick":12,"SelfPack":1}',
+        "",
+    ]
+    mock_open.return_value.__enter__.return_value = mock_file
+
+    assert orchestrator._check_live_log_for_draft() is True

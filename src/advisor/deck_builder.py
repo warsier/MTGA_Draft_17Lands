@@ -5,7 +5,6 @@ AI Deck Suggester and Auto-Optimizer. Generates distinct archetype variants.
 
 import copy
 import logging
-import itertools
 from src import constants
 from src.card_utils import get_functional_cmc, stack_cards
 from src.utils import normalize_color_string
@@ -33,7 +32,6 @@ GLOBAL_DECK_CACHE = {}
 # is still shown (the user always wants a non-soupy option) but left in place so
 # it doesn't masquerade as the best deck.
 SAFE_DECK_PROMOTE_TO_TOP_GAP = 6.0
-SAFE_DECK_PROMOTE_TO_SECOND_GAP = 20.0
 
 
 def deck_identity_colors(data):
@@ -91,9 +89,6 @@ def get_sideboard(pool, deck_stacked):
             sb_card["count"] = sb_count
             sideboard.append(sb_card)
     return sideboard
-
-
-from src.advisor.mana_base import brute_force_mana_base
 
 
 def optimize_deck(base_deck, base_sb, archetype_key, colors):
@@ -383,9 +378,7 @@ def suggest_deck(
                                 key=lambda x: constants.CARD_COLORS.index(x),
                             )
                         )
-                        true_variant_name = (
-                            "Tempo" if "Tempo" in variant_name else "Consistent"
-                        )
+                        true_variant_name = "Consistent"
                 else:
                     true_arch_key = "".join(
                         sorted(
@@ -416,29 +409,6 @@ def suggest_deck(
                 score, breakdown = calculate_holistic_score(
                     opt_deck, active_colors, pool_size, metrics
                 )
-
-                if opt_stats:
-                    mc_penalties = []
-                    if opt_stats["color_screw_t3"] > 10.0:
-                        pen = (opt_stats["color_screw_t3"] - 10.0) * 2.5
-                        score -= pen
-                        mc_penalties.append(f"Color Screw (-{pen:.1f})")
-                    if opt_stats["screw_t3"] > 22.0:
-                        pen = (opt_stats["screw_t3"] - 22.0) * 1.5
-                        score -= pen
-                        mc_penalties.append(f"Mana Screw (-{pen:.1f})")
-                    if opt_stats["flood_t5"] > 27.0:
-                        pen = (opt_stats["flood_t5"] - 27.0) * 1.5
-                        score -= pen
-                        mc_penalties.append(f"Flood Risk (-{pen:.1f})")
-
-                    score = max(0.0, score)
-                    if mc_penalties:
-                        breakdown = (
-                            f"{breakdown} | {', '.join(mc_penalties)}"
-                            if breakdown
-                            else ", ".join(mc_penalties)
-                        )
                 simulated_cache[deck_sig] = (opt_stats, score, breakdown)
 
             variant_data = {
@@ -490,15 +460,6 @@ def suggest_deck(
                     main_colors + [splash_color],
                     arch_key,
                 )
-
-            tempo_deck = build_variant_curve(taken_cards, main_colors, metrics)
-            process_variant(
-                "Tempo",
-                tempo_deck,
-                get_sideboard(taken_cards, tempo_deck),
-                main_colors,
-                arch_key,
-            )
 
         if progress_callback:
             progress_callback({"status": "Analyzing Domain / Soup..."})
@@ -589,9 +550,7 @@ def suggest_deck(
             actual_best_safe = final_list[best_safe_idx]
 
             old_label = actual_best_safe[0]
-            new_label = old_label.replace("Consistent", "🛡️ Safe Core").replace(
-                "Tempo", "🛡️ Safe Tempo"
-            )
+            new_label = old_label.replace("Consistent", "🛡️ Safe Core")
             if "🛡️" not in new_label:
                 parts = new_label.split(" ", 1)
                 new_label = (
@@ -600,11 +559,9 @@ def suggest_deck(
                     else f"🛡️ Safe Core {new_label}"
                 )
 
-            actual_best_safe[1]["label_prefix"] = (
-                actual_best_safe[1]["label_prefix"]
-                .replace("Consistent", "Safe Core")
-                .replace("Tempo", "Safe Tempo")
-            )
+            actual_best_safe[1]["label_prefix"] = actual_best_safe[1][
+                "label_prefix"
+            ].replace("Consistent", "Safe Core")
             updated_safe = (new_label, actual_best_safe[1])
             final_list[best_safe_idx] = updated_safe
 
@@ -612,8 +569,6 @@ def suggest_deck(
                 gap = final_list[0][1]["rating"] - updated_safe[1]["rating"]
                 if gap <= SAFE_DECK_PROMOTE_TO_TOP_GAP:
                     final_list.insert(0, final_list.pop(best_safe_idx))
-                elif gap <= SAFE_DECK_PROMOTE_TO_SECOND_GAP and best_safe_idx > 1:
-                    final_list.insert(1, final_list.pop(best_safe_idx))
                 # Otherwise leave it in its natural position: still shown and
                 # labeled, but not masquerading as a top pick.
 

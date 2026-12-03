@@ -241,3 +241,46 @@ class TestAppOrchestrator:
         finally:
             for p in ui_patches:
                 p.stop()
+
+    @patch("src.ui.top_bar.write_configuration")
+    @patch("src.ui.top_bar.retrieve_local_set_list")
+    def test_on_group_change_reloads_when_in_memory_dataset_is_none(
+        self, mock_retrieve, mock_write, root, mock_scanner, config, ui_patches
+    ):
+        mock_retrieve.return_value = (
+            [
+                (
+                    "KHM",
+                    "PremierDraft",
+                    "All",
+                    "2021",
+                    "2026",
+                    500,
+                    "/mock/KHM_PremierDraft_All_Data.json",
+                    "2026",
+                )
+            ],
+            [],
+        )
+        mock_scanner.retrieve_current_limited_event.return_value = (
+            "KHM",
+            "PremierDraft",
+        )
+        for p in ui_patches:
+            p.start()
+        try:
+            config.card_data.latest_dataset = "KHM_PremierDraft_All_Data.json"
+            mock_scanner.set_data._dataset = None
+            app = DraftApp(root, mock_scanner, config)
+            app._loading = False
+            app.top_bar.update_data_sources()
+            mock_scanner.retrieve_set_data.reset_mock()
+
+            app.top_bar.on_group_change()
+
+            mock_scanner.retrieve_set_data.assert_called_once_with(
+                "/mock/KHM_PremierDraft_All_Data.json"
+            )
+        finally:
+            for p in ui_patches:
+                p.stop()

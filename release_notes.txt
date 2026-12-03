@@ -1,3 +1,10 @@
+===================== RELEASE NOTES 4.33-homebrew =====================
+* warsier: [Bug] Preserved active draft state, pool, and loaded dataset across MTGA mid-draft freeze/restart log truncation; recovers active PlayerDraft courses from EventGetCoursesV2, infers event format/set in log-only recovery mode, reloads datasets when _dataset is missing on group selection, retries Windows state-file swaps on PermissionError, and opens MTGA SQLite card DB read-only.
+* Muhtasim-Munif-Fahim & unrealities: [UX/UI] The Datasets SET picker is now a searchable, scrollable combobox keeping active sets first and safely committing or reverting typed set names (#260, #261).
+* JamesYouL2: [Advisor] Pack 1 no longer penalizes off-color cards; removed Curve Too Heavy, Removal Saturated, Synergy, Bomb Splash, and Premium Fixing heuristics, Bayesian pair shrinkage, and the elevated P3 on-lane multiplier (#255-#259, #265, #266, #273, #274).
+* JamesYouL2: [Deck Builder] Scores builds from spells' overall GIHWR (refitted on ~915,000 Premier Draft decks: +3.1 for <=2 colors, removed Domain bonus and simulated mana penalties), stopped suggesting the Tempo build, and stopped promoting Safe Core to second place (#263, #264, #267, #269, #275).
+* JamesYouL2: [Performance & Bug] Auto Lands now fills basics directly using the mana base rule and moves trimmed non-basic land copies to the sideboard instead of dropping them (#270, #276); mana simulations now include every card in decks larger than 40 cards (#277).
+
 ===================== RELEASE NOTES 4.31-homebrew =====================
 * warsier: [Feature] Merged Draft (Premier + Contender) dataset engine and default selection for draft sessions, combining 17Lands telemetry across Premier and Contender Draft.
 * warsier: [Bug] Fixed dataset merger (`Draft`) diluting win rates and inverting `IWD` when one format has sub-threshold (`0.0`) suppressed rates; pools within-format `IWD` directly and auto-regenerates stale local merged datasets (`merger_version: 2`).

@@ -1,7 +1,6 @@
 """
 src/advisor/engine.py
 The "Compositional Brain" (v5.5 Pro-Tour Architecture)
-Updated: Bayesian Smoothing, Top-End/Synergy Tracking, and Premium Removal Splash.
 """
 
 import statistics
@@ -12,7 +11,7 @@ from src.advisor.schema import Recommendation
 from src import constants
 from src.card_utils import get_functional_cmc
 from src.advisor.mana_base import count_fixing, is_castable
-from src.mana_cost import assign_mana_colors, off_color_requirements
+from src.mana_cost import off_color_requirements
 from src.utils import normalize_color_string
 
 logger = logging.getLogger(__name__)
@@ -22,9 +21,6 @@ class DraftAdvisor:
     TOTAL_PICKS = 45
     TARGET_EARLY_PLAYS = 7
     TARGET_HARD_REMOVAL = 3
-    CAP_COMBAT_TRICKS = 3
-    TARGET_CARD_DRAW = 2
-    TARGET_EVASION = 3
     BOMB_Z_SCORE = 1.5
     IWD_PREMIUM_THRESHOLD = 4.5
     # Score a card at its overall win rate plus a weight times how much better
@@ -87,13 +83,6 @@ class DraftAdvisor:
         # pick 5 has removed eight cards, just like pick 9 in a normal draft.
         effective_pick = (safe_pick - 1) * max(1, cards_per_pick) + 1
 
-        on_color_pool = [
-            c
-            for c in self.pool
-            if is_castable(c, self.main_colors)
-        ]
-        needs_playables = len(on_color_pool) < 20 and pack_number == 3
-
         pack_wrs = []
         for c in pack_cards:
             try:
@@ -133,7 +122,7 @@ class DraftAdvisor:
                 )
                 reasons = []
 
-                # --- STEP 1: Blended Base Score (With Bayesian Smoothing) ---
+                # --- STEP 1: Blended Base Score ---
                 base_score = self._calculate_weighted_score(card, effective_pick)
 
                 # --- STEP 2: Bomb Detection ---
@@ -157,7 +146,7 @@ class DraftAdvisor:
                     )
                 is_on_lane = is_castable(card, self.main_colors)
                 if len(self.main_colors) >= 2 and is_on_lane:
-                    base_score *= 1.3 if needs_playables else 1.1
+                    base_score *= 1.1
 
                 # --- STEP 4: Castability (Pip-Sensitive Discipline & Premium Splashing) ---
                 cast_mult, cast_reason = self._calculate_castability_v5(
@@ -274,13 +263,9 @@ class DraftAdvisor:
         return main_colors[:3], color_counts
 
     def _analyze_pool(self) -> Dict[str, Any]:
-        early_plays, hard_removal_count, fixing_count, splash_targets = 0, 0, 0, set()
+        early_plays, hard_removal_count, fixing_count = 0, 0, 0
         off_color_playables = 0
         creature_count = 0
-        heavy_drops = 0
-        artifacts = 0
-        graveyard_enablers = 0
-        counters_enablers = 0
 
         for c in self.pool:
             try:
@@ -292,20 +277,6 @@ class DraftAdvisor:
                     creature_count += 1
                     if cmc <= 2:
                         early_plays += 1
-
-                if cmc >= 5 and "Land" not in types:
-                    heavy_drops += 1
-
-                if (
-                    "Artifact" in types
-                    or "synergy_artifacts" in tags
-                    or "token_maker" in tags
-                ):
-                    artifacts += 1
-                if "synergy_graveyard" in tags or "card_advantage" in tags:
-                    graveyard_enablers += 1
-                if "synergy_counters" in tags:
-                    counters_enablers += 1
 
                 if "removal" in tags:
                     hard_removal_count += 1
@@ -324,35 +295,21 @@ class DraftAdvisor:
 
                 if is_off_color and wr > (self.global_mean - self.global_std):
                     off_color_playables += 1
-
-                if wr > (self.global_mean + (1.5 * self.global_std)):
-                    if self.main_colors:
-                        for options in off_color_requirements(c, self.main_colors):
-                            splash_targets.update(options)
             except:
                 continue
         return {
             "early_plays": early_plays,
             "hard_removal_count": hard_removal_count,
             "fixing_count": fixing_count,
-            "splash_targets": splash_targets,
             "off_color_playables": off_color_playables,
             "creature_count": creature_count,
-            "heavy_drops": heavy_drops,
-            "artifacts": artifacts,
-            "graveyard_enablers": graveyard_enablers,
-            "counters_enablers": counters_enablers,
         }
 
     def _calculate_composition_bonus(self, card: Dict, pack: int) -> Tuple[float, str]:
         tags, cmc = card.get("tags", []), get_functional_cmc(card)
         types = card.get("types", [])
 
-        # 1. Curve and Heavy Drops Check
-        if cmc >= 5 and self.pool_metrics["heavy_drops"] >= 4 and "Land" not in types:
-            return 0.7, "Curve Too Heavy"
-
-        # 2. Creature Quota Check
+        # 1. Creature Quota Check
         if pack >= 2 and "Creature" in types:
             projected_creatures = self.pool_metrics["creature_count"] * (
                 self.TOTAL_PICKS / max(1, len(self.pool))
@@ -360,15 +317,7 @@ class DraftAdvisor:
             if projected_creatures < 13:
                 return 1.25, "Critical: Needs Creatures"
 
-        # 3. Synergy (A+B) Checks
-        if "synergy_artifacts" in tags and self.pool_metrics["artifacts"] >= 4:
-            return 1.2, "Artifact Synergy"
-        if "synergy_graveyard" in tags and self.pool_metrics["graveyard_enablers"] >= 3:
-            return 1.2, "Graveyard Synergy"
-        if "synergy_counters" in tags and self.pool_metrics["counters_enablers"] >= 3:
-            return 1.2, "Counters Synergy"
-
-        # 4. Fixing Hunger
+        # 2. Fixing Hunger
         if "Land" in types or "fixing_ramp" in tags:
             off_color_playables = self.pool_metrics.get("off_color_playables", 0)
             fixing_count = self.pool_metrics.get("fixing_count", 0)
@@ -380,28 +329,17 @@ class DraftAdvisor:
             ):
                 return 1.4, "Critical: Needs Fixing"
 
-            if any(
-                c in self.pool_metrics["splash_targets"] for c in card.get("colors", [])
-            ):
-                return 1.3, "Enables Bomb Splash"
+            return 1.0, ""
 
-            return (
-                (1.15, "Premium Fixing")
-                if pack == 1 and len(card.get("colors", [])) > 1
-                else (1.0, "")
-            )
+        # 3. Removal Check
+        if (
+            "removal" in tags
+            and pack >= 2
+            and self.pool_metrics["hard_removal_count"] < self.TARGET_HARD_REMOVAL
+        ):
+            return 1.3, "Critical: Needs Removal"
 
-        # 5. Removal Check
-        if "removal" in tags:
-            if (
-                pack >= 2
-                and self.pool_metrics["hard_removal_count"] < self.TARGET_HARD_REMOVAL
-            ):
-                return 1.3, "Critical: Needs Removal"
-            elif self.pool_metrics["hard_removal_count"] > 6:
-                return 0.8, "Removal Saturated"
-
-        # 6. Early Interaction
+        # 4. Early Interaction
         if cmc <= 2 and ("Creature" in types or "removal" in tags):
             projected = self.pool_metrics["early_plays"] * (
                 self.TOTAL_PICKS / max(1, len(self.pool))
@@ -427,15 +365,9 @@ class DraftAdvisor:
         # Without a printed cost the pip count is unknown; keep the one-pip guess.
         off_color_pips = len(off_color) if card.get("mana_cost") else min(1, len(off_color))
 
+        # Pack 1 has no off-color penalty: the lane is still forming.
         if pack == 1:
-            if is_on_lane:
-                return 1.0, ""
-            pressure = 1.0 - (max(0, ((pack - 1) * 15 + (pick - 1)) - 7) * 0.05)
-            return (
-                (max(0.2, pressure - 0.2), "Off-Color Gold")
-                if len(set(assign_mana_colors([card])[0])) > 1 and off_color_pips > 0
-                else (max(0.4, pressure), "Off-Color")
-            )
+            return 1.0, ""
 
         if not is_on_lane:
             if (
@@ -527,18 +459,15 @@ class DraftAdvisor:
             arch_stats = stats.get(self.main_archetype, {})
             arch_wr = float(arch_stats.get("gihwr", global_wr))
 
-            # BAYESIAN SMOOTHING: Confidently blend global & archetype win rates based on sample size
             samples = int(
                 arch_stats.get("samples")
                 or arch_stats.get("gih")
                 or arch_stats.get("ngd")
                 or 0
             )
-            confidence = min(1.0, samples / 1000.0)
-            trusted_arch_wr = (arch_wr * confidence) + (global_wr * (1.0 - confidence))
 
             blended_wr = (
-                (global_wr * (1.0 - arch_weight)) + (trusted_arch_wr * arch_weight)
+                (global_wr * (1.0 - arch_weight)) + (arch_wr * arch_weight)
                 if (arch_wr > 0 and samples >= 10)
                 else global_wr
             )

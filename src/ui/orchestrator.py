@@ -63,7 +63,7 @@ class DraftOrchestrator(threading.Thread):
                     if not line:
                         break
 
-                    # Fast check for draft initiation events or card pool dumps
+                    # Fast check for draft initiation events, reconnect telemetry, or card pool dumps
                     if any(
                         kw in line
                         for kw in [
@@ -71,6 +71,8 @@ class DraftOrchestrator(threading.Thread):
                             "EventJoin",
                             "BotDraft",
                             '"CardPool":[',
+                            "Draft.Notify",
+                            "EventPlayerDraftMakePick",
                         ]
                     ):
                         found_draft = True
