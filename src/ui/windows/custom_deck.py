@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageTk
 
 from src import constants
+from src.advisor.deck_builder import active_deck_colors
 from src.card_logic import (
     copy_deck,
     stack_cards,
@@ -29,6 +30,7 @@ from src.card_logic import (
     is_castable,
     get_functional_cmc,
 )
+from src.mana_cost import mana_color_demand
 from src.ui.styles import Theme
 from src.ui.components import DynamicTreeviewManager, CardToolTip, AutoScrollbar, CardImageLoader
 from src.ui.deck_views import (
@@ -506,11 +508,12 @@ class CustomDeckPanel(ttk.Frame):
         self.sim_executor.submit(self._run_auto_optimize_task)
 
     def _run_auto_optimize_task(self):
-        """Background task that brute-forces deck permutations to find the mathematically optimal build."""
+        """Background task: swap the weakest spell for the best castable
+        sideboard spell, then simulate the result."""
         self.after(
             0,
             lambda: self._show_sim_loading(
-                "AI Auto-Optimizing: Simulating thousands of deck permutations..."
+                "Auto-Optimizing: swapping in your best sideboard spell..."
             ),
         )
         try:
@@ -523,10 +526,10 @@ class CustomDeckPanel(ttk.Frame):
                     f"Base deck must be exactly 40 cards to optimize (currently {total_cards})."
                 )
 
-            from src.card_logic import optimize_deck, get_strict_colors
+            from src.card_logic import optimize_deck
 
             spells = [c for c in base_deck if "Land" not in c.get("types", [])]
-            deck_colors = get_strict_colors(spells)
+            deck_colors = active_deck_colors(mana_color_demand(spells))
             archetype_key = (
                 normalize_color_string("".join(deck_colors[:2]))
                 if deck_colors

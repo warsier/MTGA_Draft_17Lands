@@ -149,3 +149,12 @@ def test_selection_prefers_merged_draft_for_premier_and_contender(scanner):
     # When merged Draft does not exist, fall back to matching event
     scanner.retrieve_data_sources.return_value.pop("[MH3] Draft (All)")
     assert select_event_dataset(scanner) == "contender.json"
+
+
+def test_selection_maps_dar_event_to_dom_dataset(scanner):
+    scanner.retrieve_current_limited_event.return_value = ("DAR", "PremierDraft")
+    scanner.retrieve_data_sources.return_value = {
+        "[AKR] PremierDraft (All)": "akr.json",
+        "[DOM] PremierDraft (All)": "dom.json",
+    }
+    assert select_event_dataset(scanner) == "dom.json"

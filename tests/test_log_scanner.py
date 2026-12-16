@@ -593,9 +593,9 @@ def test_constants_display_version_and_manifest():
     """Verify DISPLAY_VERSION contains -homebrew and remote manifest points to unrealities."""
     from src import constants
 
-    assert constants.APPLICATION_VERSION == "4.33"
+    assert constants.APPLICATION_VERSION == "4.35"
     assert constants.APPLICATION_TAG == "homebrew"
-    assert constants.DISPLAY_VERSION == "4.33-homebrew"
+    assert constants.DISPLAY_VERSION == "4.35-homebrew"
     assert "unrealities.github.io" in constants.REMOTE_MANIFEST_URL
     assert "unrealities.github.io" in constants.REMOTE_DATASET_BASE_URL
 
@@ -617,6 +617,25 @@ def test_modern_bot_draft_pick_parsing(tmp_path):
     updated = scanner._search_pick_bot()
     assert updated is True
     assert "12345" in scanner.taken_cards
+
+
+def test_dar_event_maps_to_dom(tmp_path):
+    """Arena logs Dominaria as DAR while 17Lands/Scryfall uses DOM."""
+    from src import constants
+
+    scanner = ArenaScanner(
+        str(tmp_path / "Player.log"),
+        MagicMock(),
+        retrieve_unknown=False,
+        state_file=str(tmp_path / "state.json"),
+    )
+    match, ev_type, label, sets, players = scanner._ArenaScanner__check_standard_event(
+        "PremierDraft_DAR_20261215"
+    )
+    assert match is True
+    assert ev_type == constants.LIMITED_TYPE_STRING_DRAFT_PREMIER
+    assert sets == ["DOM"]
+    assert players == 8
 
 
 

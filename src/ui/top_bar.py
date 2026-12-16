@@ -190,12 +190,21 @@ class TopBarControls(ttk.Frame):
         options = []
 
         if live_path and os.path.exists(live_path):
+            canonical_display = constants.canonical_set_code(set_display)
             if (
                 hasattr(self.app.orchestrator.scanner, "set_list")
                 and self.app.orchestrator.scanner.set_list.data
             ):
                 for name, info in self.app.orchestrator.scanner.set_list.data.items():
-                    if info.set_code == set_display:
+                    arena_alias = getattr(info, "arena_code", "")
+                    if (
+                        constants.canonical_set_code(info.set_code) == canonical_display
+                        or (
+                            isinstance(arena_alias, str)
+                            and arena_alias
+                            and arena_alias.upper() == str(set_display).upper()
+                        )
+                    ):
                         set_display = name
                         break
 
@@ -308,12 +317,21 @@ class TopBarControls(ttk.Frame):
                 self.dataset_controls_frame.pack(side="right")
 
             full_set_name = current_set
+            canonical_current = constants.canonical_set_code(current_set)
             if (
                 self.app.orchestrator.scanner.set_list
                 and self.app.orchestrator.scanner.set_list.data
             ):
                 for name, info in self.app.orchestrator.scanner.set_list.data.items():
-                    if info.set_code == current_set:
+                    arena_alias = getattr(info, "arena_code", "")
+                    if (
+                        constants.canonical_set_code(info.set_code) == canonical_current
+                        or (
+                            isinstance(arena_alias, str)
+                            and arena_alias
+                            and arena_alias.upper() == str(current_set).upper()
+                        )
+                    ):
                         full_set_name = name
                         break
 
@@ -322,7 +340,8 @@ class TopBarControls(ttk.Frame):
             self.app.all_sets_data_map = {}
 
             def normalize_code(code_string):
-                return re.sub(r"[^A-Z0-9]", "", str(code_string).upper())
+                canonical = constants.canonical_set_code(code_string)
+                return re.sub(r"[^A-Z0-9]", "", str(canonical).upper())
 
             for f in all_files:
                 file_set, f_event, f_group, _, _, _, f_path, _ = f

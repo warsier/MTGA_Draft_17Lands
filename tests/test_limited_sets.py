@@ -928,3 +928,114 @@ def test_substitute_string_date_shift(mock_cache, mock_urlopen, limited_sets):
         mock_date.min = datetime.date.min
         output_sets = limited_sets.retrieve_limited_sets()
     assert "Cube" in output_sets.data
+
+
+@patch("src.limited_sets.urllib.request.urlopen")
+@patch("src.limited_sets.LimitedSets._is_cache_valid", return_value=False)
+def test_older_17lands_sets_and_alchemy_without_block_code(
+    mock_cache, mock_urlopen, limited_sets
+):
+    """Scryfall names beyond index 50 still resolve older 17Lands sets (DOM/DAR),
+    unmatched paper sets past the recent window are excluded, and newer Alchemy sets
+    lacking block_code still pair with Y<YY><PARENT>."""
+    filters_payload = json.dumps(
+        {
+            "expansions": ["Y26FRA", "DOM"],
+            "start_dates": {
+                "Y26FRA": "2026-10-13T00:00:00Z",
+                "DOM": "2019-03-04T00:00:00Z",
+            },
+            "formats_by_expansion": {
+                "Y26FRA": ["PremierDraft"],
+                "DOM": ["PremierDraft"],
+            },
+        }
+    ).encode("utf-8")
+
+    scry_data = [
+        {
+            "object": "set",
+            "code": "yfra",
+            "digital": True,
+            "parent_set_code": "fra",
+            "name": "Alchemy: Reality Fracture",
+            "set_type": "alchemy",
+        }
+    ]
+    for i in range(55):
+        scry_data.append(
+            {
+                "object": "set",
+                "code": f"x{i:02d}",
+                "digital": False,
+                "name": f"Filler Set {i}",
+                "set_type": "expansion",
+            }
+        )
+    scry_data.append(
+        {
+            "object": "set",
+            "code": "dom",
+            "arena_code": "dar",
+            "digital": False,
+            "name": "Dominaria",
+            "set_type": "expansion",
+        }
+    )
+    scry_data.append(
+        {
+            "object": "set",
+            "code": "lea",
+            "digital": False,
+            "name": "Limited Edition Alpha",
+            "set_type": "core",
+        }
+    )
+
+    scryfall_payload = json.dumps({"has_more": False, "data": scry_data}).encode("utf-8")
+    mock_urlopen.return_value.read.side_effect = [filters_payload, scryfall_payload]
+    if os.path.exists(SETS_FILE_LOCATION):
+        os.remove(SETS_FILE_LOCATION)
+
+    output_sets = limited_sets.retrieve_limited_sets()
+
+    assert "Dominaria" in output_sets.data
+    assert output_sets.data["Dominaria"].set_code == "DOM"
+    assert output_sets.data["Dominaria"].arena_code == "DAR"
+    assert "DOM" not in output_sets.data
+
+    assert "Alchemy: Reality Fracture" in output_sets.data
+    assert output_sets.data["Alchemy: Reality Fracture"].set_code == "Y26FRA"
+    assert "Y26FRA" not in output_sets.data
+
+    # Old non-17Lands paper sets beyond TOTAL_SCRYFALL_SETS are not leaked into the picker
+    assert "Limited Edition Alpha" not in output_sets.data
+    # Recent non-17Lands sets keep a non-empty set_code
+    assert output_sets.data["Filler Set 0"].set_code == "X00"
+
+
+@patch("src.limited_sets.urllib.request.urlopen")
+def test_stale_cache_version_forces_refresh_even_within_ttl(
+    mock_urlopen, tmp_path
+):
+    """A fresh (<24h) cache saved under an older LIMITED_SETS_VERSION must refresh from network."""
+    cache_path = str(tmp_path / "temp_set_list.json")
+    with open(cache_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "version": LIMITED_SETS_VERSION - 1,
+                "latest_set": "OLD",
+                "data": {"DOM": {"arena": ["ALL"], "scryfall": [], "seventeenlands": ["DOM"], "set_code": "DOM"}},
+            },
+            f,
+        )
+
+    mock_urlopen.return_value.read.side_effect = [
+        MOCK_URL_RESPONSE_17LANDS_FILTERS,
+        MOCK_URL_RESPONSE_SCRYFALL_SETS,
+    ]
+    ls = LimitedSets(cache_path)
+    output_sets = ls.retrieve_limited_sets()
+    assert output_sets.version == LIMITED_SETS_VERSION
+    assert len(output_sets.data) > 0
+    assert "Outlaws of Thunder Junction" in output_sets.data

@@ -50,7 +50,8 @@ def select_event_dataset(
             }
 
     def normalize(code):
-        return re.sub(r"[\s._/-]", "", code).upper()
+        canonical = constants.canonical_set_code(code)
+        return re.sub(r"[\s._/-]", "", canonical).upper()
 
     candidates = []
     for label, path in scanner.retrieve_data_sources().items():

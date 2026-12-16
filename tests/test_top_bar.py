@@ -326,6 +326,30 @@ def test_top_bar_defaults_to_merged_draft_for_human_drafts(mock_retrieve, root, 
     top_bar.update_data_sources()
     assert mock_app_context.vars["selected_event"].get() == "Draft"
 
+
+@patch("src.ui.top_bar.retrieve_local_set_list")
+def test_top_bar_selects_dom_for_dar_event(mock_retrieve, root, mock_app_context):
+    """Verify Live: DAR matches a local DOM dataset rather than falling back to AKR."""
+    top_bar = TopBarControls(root, mock_app_context)
+    mock_app_context._initialized = True
+
+    mock_retrieve.return_value = (
+        [
+            ("AKR", "PremierDraft", "All", "2020", "2020", 500, "/mock/akr.json", "2020"),
+            ("DOM", "PremierDraft", "All", "2019", "2019", 500, "/mock/dom.json", "2019"),
+        ],
+        [],
+    )
+    mock_app_context.orchestrator.scanner.retrieve_current_limited_event.return_value = (
+        "DAR",
+        "PremierDraft",
+    )
+
+    top_bar.update_data_sources()
+
+    assert mock_app_context.vars["selected_set"].get() == "DOM"
+    assert mock_app_context.vars["selected_event"].get() == "PremierDraft"
+
     event_menu = top_bar.om_event["menu"]
     event_labels = [event_menu.entrycget(i, "label") for i in range(event_menu.index("end") + 1)]
     assert "Draft (Premier + Contender)" in event_labels
@@ -340,3 +364,27 @@ def test_top_bar_defaults_to_merged_draft_for_human_drafts(mock_retrieve, root, 
     )
     top_bar.update_data_sources()
     assert mock_app_context.vars["selected_event"].get() == "Draft"
+
+
+@patch("src.ui.top_bar.retrieve_local_set_list")
+def test_top_bar_selects_dom_for_dar_event(mock_retrieve, root, mock_app_context):
+    """Verify Live: DAR matches a local DOM dataset rather than falling back to AKR."""
+    top_bar = TopBarControls(root, mock_app_context)
+    mock_app_context._initialized = True
+
+    mock_retrieve.return_value = (
+        [
+            ("AKR", "PremierDraft", "All", "2020", "2020", 500, "/mock/akr.json", "2020"),
+            ("DOM", "PremierDraft", "All", "2019", "2019", 500, "/mock/dom.json", "2019"),
+        ],
+        [],
+    )
+    mock_app_context.orchestrator.scanner.retrieve_current_limited_event.return_value = (
+        "DAR",
+        "PremierDraft",
+    )
+
+    top_bar.update_data_sources()
+
+    assert mock_app_context.vars["selected_set"].get() == "DOM"
+    assert mock_app_context.vars["selected_event"].get() == "PremierDraft"

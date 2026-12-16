@@ -572,26 +572,54 @@ class DownloadWindow(ttk.Frame):
             "17Lands data.",
         )
 
+    def _set_matches_query(self, option_name: str, query: str) -> bool:
+        """True when query matches the display name or any known set/Arena/17Lands code."""
+        if query in option_name.lower():
+            return True
+        s_info = self.sets_data.get(option_name)
+        if not s_info:
+            return False
+        codes = [
+            getattr(s_info, "set_code", ""),
+            getattr(s_info, "arena_code", ""),
+            *getattr(s_info, "seventeenlands", []),
+        ]
+        return any(query in c.lower() for c in codes if isinstance(c, str) and c)
+
     def _filter_set_options(self, event=None):
-        """Narrow the set list to the names containing the typed text."""
+        """Narrow the set list to the names/codes containing the typed text."""
         if event is not None and event.keysym in (
             "Up", "Down", "Return", "KP_Enter", "Escape", "Tab",
         ):
             return
         text = self.vars["set"].get().strip().lower()
-        matches = [o for o in self.set_options if text in o.lower()]
+        matches = [o for o in self.set_options if self._set_matches_query(o, text)]
         self.om_set.configure(values=matches if text and matches else self.set_options)
 
     def _match_set_entry(self, text):
-        """The set named by ``text``: an exact (case-insensitive) name, else
-        the only name containing it. None when it names no set or several."""
+        """The set named by ``text``: an exact (case-insensitive) name or code, else
+        the only entry matching it. None when it names no set or several."""
         text = text.strip().lower()
         if not text:
             return None
         exact = [o for o in self.set_options if o.lower() == text]
         if exact:
             return exact[0]
-        partial = [o for o in self.set_options if text in o.lower()]
+        code_exact = []
+        for o in self.set_options:
+            s_info = self.sets_data.get(o)
+            if not s_info:
+                continue
+            codes = [
+                getattr(s_info, "set_code", ""),
+                getattr(s_info, "arena_code", ""),
+                *getattr(s_info, "seventeenlands", []),
+            ]
+            if any(c.lower() == text for c in codes if isinstance(c, str) and c):
+                code_exact.append(o)
+        if len(code_exact) == 1:
+            return code_exact[0]
+        partial = [o for o in self.set_options if self._set_matches_query(o, text)]
         return partial[0] if len(partial) == 1 else None
 
     def _on_set_selected(self, event=None):

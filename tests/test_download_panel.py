@@ -486,6 +486,14 @@ class TestDownloadSetPicker:
             set_code="OTJ",
             start_date="2024-04-16",
         )
+        sets["Dominaria"] = SetInfo(
+            arena=["ALL"],
+            seventeenlands=["DOM"],
+            formats=["PremierDraft"],
+            set_code="DOM",
+            arena_code="DAR",
+            start_date="2019-03-04",
+        )
         config = MagicMock()
         config.card_data.excluded_datasets = []
         config.settings.database_location = "/mock"
@@ -495,7 +503,7 @@ class TestDownloadSetPicker:
     def test_is_a_scrolling_combobox_with_every_set(self, panel):
         assert isinstance(panel.om_set, tkinter.ttk.Combobox)
         assert int(panel.om_set.cget("height")) < len(panel.set_options)
-        assert len(panel.om_set.cget("values")) == len(panel.set_options) == 61
+        assert len(panel.om_set.cget("values")) == len(panel.set_options) == 62
 
     def test_typing_filters_the_list(self, panel):
         panel.vars["set"].set("thunder")
@@ -503,7 +511,7 @@ class TestDownloadSetPicker:
         assert list(panel.om_set.cget("values")) == ["Outlaws of Thunder Junction"]
         panel.vars["set"].set("")
         panel._filter_set_options(MagicMock(keysym="BackSpace"))
-        assert len(panel.om_set.cget("values")) == 61
+        assert len(panel.om_set.cget("values")) == 62
 
     def test_unique_partial_name_commits_the_set(self, panel):
         panel.vars["set"].set("thunder")
@@ -511,7 +519,7 @@ class TestDownloadSetPicker:
         assert panel.vars["set"].get() == "Outlaws of Thunder Junction"
         assert panel.vars["start"].get() == "2024-04-16"
         assert panel.vars["event"].get() == "QuickDraft"
-        assert len(panel.om_set.cget("values")) == 61
+        assert len(panel.om_set.cget("values")) == 62
 
     def test_unknown_or_ambiguous_text_reverts(self, panel):
         before = panel.vars["set"].get()
@@ -562,3 +570,11 @@ class TestDownloadSetPicker:
             start.assert_called_once()
             expected = "Outlaws of Thunder Junction" if text == "thunder" else previous
             assert panel.vars["set"].get() == expected
+
+    @pytest.mark.parametrize("code_text", ["DOM", "DAR", "dar"])
+    def test_typing_set_or_arena_code_matches_dominaria(self, panel, code_text):
+        panel.vars["set"].set(code_text)
+        panel._filter_set_options(MagicMock(keysym="R"))
+        assert list(panel.om_set.cget("values")) == ["Dominaria"]
+        panel._commit_set_entry()
+        assert panel.vars["set"].get() == "Dominaria"

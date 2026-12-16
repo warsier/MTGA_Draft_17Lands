@@ -19,7 +19,7 @@ from src.constants import APPLICATION_VERSION, BASE_DIR
 
 logger = create_logger()
 
-LIMITED_SETS_VERSION = 7
+LIMITED_SETS_VERSION = 8
 TOTAL_SCRYFALL_SETS = 50
 DATE_SHIFT_OFFSET_DAYS = -30
 CACHE_DURATION_SECONDS = 86400
@@ -52,6 +52,7 @@ class SetInfo(BaseModel):
     seventeenlands: List[str] = Field(default_factory=list)
     formats: List[str] = Field(default_factory=list)
     set_code: str = ""
+    arena_code: str = ""
     start_date: str = START_DATE_DEFAULT
 
 
@@ -114,6 +115,7 @@ class LimitedSets:
         self.limited_sets = SetDictionary()
         self.sets_scryfall = SetDictionary()
         self.sets_17lands = SetDictionary()
+        self._recent_scryfall_names = set()
         self._context = None
         self.latest_set = ""
 
@@ -130,10 +132,12 @@ class LimitedSets:
     def retrieve_limited_sets(self) -> SetDictionary:
         self.limited_sets = SetDictionary()
         if self._is_cache_valid():
-            logger.info("Using cached set list.")
-            self.limited_sets, _ = self.read_sets_file()
-            self.__substitute_strings()
-            return self.limited_sets
+            cached_sets, success = self.read_sets_file()
+            if success and cached_sets.data:
+                logger.info("Using cached set list.")
+                self.limited_sets = cached_sets
+                self.__substitute_strings()
+                return self.limited_sets
 
         logger.info("Cache expired or missing. Fetching new set list from network.")
         self.retrieve_17lands_sets()
@@ -155,6 +159,7 @@ class LimitedSets:
 
     def retrieve_scryfall_sets(self, retries: int = 2, wait: int = 2) -> SetDictionary:
         self.sets_scryfall = SetDictionary()
+        self._recent_scryfall_names = set()
         url = "https://api.scryfall.com/sets"
 
         while retries:
@@ -248,31 +253,63 @@ class LimitedSets:
         alchemy_sets = {}
 
         if self.sets_scryfall.data and self.sets_17lands.data:
-            set_codes_to_remove = []
+            set_codes_to_remove = set()
 
             for set_name, set_fields in self.sets_scryfall.data.items():
                 set_code = set_fields.seventeenlands[0]
+                matched_key = None
                 if set_code in self.sets_17lands.data:
-                    if re.match(r"^Y\d{2}[A-Za-z]{3}$", set_code):
-                        alchemy_sets[set_name] = self.sets_17lands.data[set_code]
+                    matched_key = set_code
+                elif re.fullmatch(r"Y[A-Z0-9]{3}", set_code):
+                    # Newer Scryfall Alchemy sets (e.g. yfra, ysos, yecl, yeoe)
+                    # omit block_code, so set_code is Y<PARENT>. Match Y<YY><PARENT>.
+                    parent = set_code[1:]
+                    alchemy_pattern = re.compile(rf"^Y\d{{2}}{re.escape(parent)}$")
+                    matched_key = next(
+                        (
+                            k
+                            for k in self.sets_17lands.data
+                            if k not in set_codes_to_remove and alchemy_pattern.fullmatch(k)
+                        ),
+                        None,
+                    )
+
+                if matched_key is not None:
+                    entry = self.sets_17lands.data[matched_key]
+                    if set_fields.arena_code and not entry.arena_code:
+                        entry.arena_code = set_fields.arena_code
+                    if re.match(r"^Y\d{2}[A-Za-z0-9]{3}$", matched_key):
+                        alchemy_sets[set_name] = entry
                     else:
-                        temp_dict.data[set_name] = self.sets_17lands.data[set_code]
-                    set_codes_to_remove.append(set_code)
-                else:
-                    # Include Scryfall sets even if 17Lands doesn't have them yet
+                        temp_dict.data[set_name] = entry
+                    set_codes_to_remove.add(matched_key)
+                elif (
+                    not self._recent_scryfall_names
+                    or set_name in self._recent_scryfall_names
+                ):
+                    # Include recent Scryfall sets even if 17Lands doesn't have them yet
                     # This allows users to download local Arena card data on Day 1
                     # to view card text, tooltips, and sync Tier Lists!
+                    if not set_fields.set_code:
+                        set_fields.set_code = set_code
                     temp_dict.data[set_name] = set_fields
 
             for set_code, set_fields in self.sets_17lands.data.items():
                 if set_code not in set_codes_to_remove:
-                    if re.match(r"^Y\d{2}[A-Za-z]{3}$", set_code):
+                    if re.match(r"^Y\d{2}[A-Za-z0-9]{3}$", set_code):
                         alchemy_sets[set_code] = set_fields
                     else:
                         temp_dict.data[set_code] = set_fields
 
+        existing_codes = {
+            v.set_code for v in temp_dict.data.values() if v.set_code
+        } | {
+            v.set_code for v in alchemy_sets.values() if v.set_code
+        }
         for k, v in read_sets.data.items():
-            if k not in temp_dict.data:
+            if k not in temp_dict.data and (
+                not v.set_code or v.set_code not in existing_codes
+            ):
                 temp_dict.data[k] = v
         temp_dict.data.update(alchemy_sets)
         temp_dict.latest_set = str(read_sets.latest_set)  # Cast to str for tests
@@ -317,12 +354,13 @@ class LimitedSets:
             try:
                 set_name, set_code = card_set["name"], card_set["code"]
                 if card_set["set_type"] in constants.SUPPORTED_SET_TYPES:
-                    if counter >= TOTAL_SCRYFALL_SETS:
-                        break
+                    raw_arena = (card_set.get("arena_code") or "").upper()
+                    arena_alias = raw_arena if raw_arena and raw_arena != set_code.upper() else ""
                     if card_set["set_type"] == constants.SET_TYPE_ALCHEMY:
-                        self.sets_scryfall.data[set_name] = (
-                            self.__process_scryfall_sets_alchemy(set_code, card_set)
-                        )
+                        info = self.__process_scryfall_sets_alchemy(set_code, card_set)
+                        if arena_alias:
+                            info.arena_code = arena_alias
+                        self.sets_scryfall.data[set_name] = info
                     elif (card_set["set_type"] == constants.SET_TYPE_MASTERS) and (
                         not card_set["digital"]
                     ):
@@ -331,7 +369,10 @@ class LimitedSets:
                         self.sets_scryfall.data[set_name] = SetInfo(
                             arena=[constants.SET_SELECTION_ALL],
                             seventeenlands=[set_code.upper()],
+                            arena_code=arena_alias,
                         )
+                    if counter < TOTAL_SCRYFALL_SETS:
+                        self._recent_scryfall_names.add(set_name)
                     counter += 1
             except Exception as error:
                 logger.error(error)

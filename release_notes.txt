@@ -1,3 +1,8 @@
+===================== RELEASE NOTES 4.35-homebrew =====================
+* warsier: [Bug] Fixed missing older draft series in the Datasets SET picker (removed the 50-set Scryfall name truncation while keeping Day-1 non-17Lands sets bounded), matched recent Scryfall Alchemy sets lacking block_code (yfra -> Y26FRA, ysos -> Y26SOS, etc.), mapped Arena internal set code DAR to DOM (Dominaria) across log scanning, dataset selection, top bar, and Arena card extraction, and added set-code / Arena-code search to the Datasets SET combobox.
+* JamesYouL2 & unrealities: [Deck Builder] Draft suggestions and Sealed Studio now price a splash separately (-1.5 base plus -0.4 per splash spell copy) from three main colors (-3.3) and four or more colors (-5.0), and Auto-Optimize Deck makes a single Power Up swap when an eligible sideboard spell has a strictly higher GIH win rate (#286, #291).
+* unrealities: [Deck Builder] Splash decks select the ratings table using the two colors with the most mana symbols across all spell copies; added deck_value marginal-pick helper (#292).
+
 ===================== RELEASE NOTES 4.33-homebrew =====================
 * warsier: [Bug] Preserved active draft state, pool, and loaded dataset across MTGA mid-draft freeze/restart log truncation; recovers active PlayerDraft courses from EventGetCoursesV2, infers event format/set in log-only recovery mode, reloads datasets when _dataset is missing on group selection, retries Windows state-file swaps on PermissionError, and opens MTGA SQLite card DB read-only.
 * Muhtasim-Munif-Fahim & unrealities: [UX/UI] The Datasets SET picker is now a searchable, scrollable combobox keeping active sets first and safely committing or reverting typed set names (#260, #261).

@@ -538,6 +538,18 @@ class FileExtractor(UIProgress):
             if hasattr(self.selected_sets, "set_code")
             else ""
         )
+        raw_arena = getattr(self.selected_sets, "arena_code", "")
+        target_codes = {
+            c
+            for c in (
+                target_set,
+                raw_arena.upper() if isinstance(raw_arena, str) else "",
+            )
+            if isinstance(c, str) and c
+        }
+        for arena_alias, canonical in constants.ARENA_SET_CODE_ALIASES.items():
+            if canonical == target_set:
+                target_codes.add(arena_alias)
 
         # Basic lands that Arena frequently injects into packs from random historical sets
         safelist_names = {
@@ -565,7 +577,7 @@ class FileExtractor(UIProgress):
                 local_card["image"] = deep_ratings[name]["image"]
                 self.combined_data["card_ratings"][arena_id] = local_card
 
-            elif target_set and target_set in card_set:
+            elif any(tc in card_set for tc in target_codes):
                 # Day 1 Fallback OR set-specific unrated cards
                 initialize_card_data(local_card)
                 self.combined_data["card_ratings"][arena_id] = local_card

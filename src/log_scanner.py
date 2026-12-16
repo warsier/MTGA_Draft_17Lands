@@ -595,13 +595,22 @@ class ArenaScanner:
             ):
                 if not i.set_code:
                     continue
-                normalized_code = i.set_code.replace("-", " ").replace("CUBE", " CUBE ")
-                code_parts = normalized_code.split()
-                if all(
-                    any(part.upper() in sec for sec in upper_sections)
-                    for part in code_parts
-                ):
-                    event_set = [i.set_code]
+                candidate_codes = [i.set_code]
+                arena_alias = getattr(i, "arena_code", "")
+                if isinstance(arena_alias, str) and arena_alias:
+                    candidate_codes.append(arena_alias)
+                matched = False
+                for candidate in candidate_codes:
+                    normalized_code = candidate.replace("-", " ").replace("CUBE", " CUBE ")
+                    code_parts = normalized_code.split()
+                    if code_parts and all(
+                        any(part.upper() in sec for sec in upper_sections)
+                        for part in code_parts
+                    ):
+                        event_set = [constants.canonical_set_code(i.set_code)]
+                        matched = True
+                        break
+                if matched:
                     break
 
             if not event_set:
@@ -611,7 +620,7 @@ class ArenaScanner:
                     if section.upper() in ["TRAD", "COMP", "BOT", "PICK", "TWO"]:
                         continue
                     if 3 <= len(section) <= 4 and section.isalnum():
-                        event_set = [section.upper()]
+                        event_set = [constants.canonical_set_code(section.upper())]
                         break
 
             event_set = ["UNKN"] if not event_set else event_set

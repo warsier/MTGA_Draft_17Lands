@@ -32,11 +32,11 @@ def get_resource_dir():
 BASE_DIR = get_base_dir()
 RESOURCE_DIR = get_resource_dir()
 
-APPLICATION_VERSION = "4.33"
+APPLICATION_VERSION = "4.35"
 APPLICATION_TAG = "homebrew"
 DISPLAY_VERSION = f"{APPLICATION_VERSION}-{APPLICATION_TAG}"
 OLD_APPLICATION_VERSION = "4.22"
-PREVIOUS_APPLICATION_VERSION = "0432"
+PREVIOUS_APPLICATION_VERSION = "0434"
 
 FONT_SANS_SERIF = "Arial"
 FONT_MONO_SPACE = "Courier"
@@ -540,6 +540,19 @@ SUPPORTED_SET_TYPES = [
     SET_TYPE_CORE,
     SET_TYPE_DRAFT_INNOVATION,
 ]
+
+# Arena internal set codes that differ from canonical 17Lands / Scryfall codes.
+ARENA_SET_CODE_ALIASES = {
+    "DAR": "DOM",
+}
+
+
+def canonical_set_code(code: str) -> str:
+    """Map Arena internal set codes (e.g. DAR) to canonical 17Lands/Scryfall codes (e.g. DOM)."""
+    if not code:
+        return ""
+    upper = str(code).strip().upper()
+    return ARENA_SET_CODE_ALIASES.get(upper, upper)
 
 TABLE_STYLE = "Treeview"
 
